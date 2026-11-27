@@ -1,6 +1,6 @@
 ---
 name: root-cause
-description: Debug a failure in code under development by finding its cause before changing anything. Reproduces the failure, locates where it breaks (recent changes, boundary logging, backward tracing, working versus broken), tests one falsifiable hypothesis at a time, then fixes the cause with a failing test first, and stops to talk after three failed fixes. Use when a fix has already failed, when the cause is not visible from the error, when a test is flaky or fails only in CI or only in the full suite, or when the user says "debug this", "find the root cause", "why is this failing", "stop guessing", "it works on my machine", and in Spanish "depura esto", "encuentra la causa", "por qué falla", "deja de adivinar", "en mi máquina funciona". Not for an error whose cause is readable in the message (just fix it), and not for a running system that feels wrong or has an alert firing: that is incident triage, a different job.
+description: Debug a failure in code under development by finding its cause before changing anything. Builds one command that fails on this bug, locates where it breaks (recent changes, boundary logging, backward tracing, working versus broken), tests one falsifiable hypothesis at a time, then fixes the cause with a failing test first, and stops to talk after three failed fixes. Use when a fix has already failed, when the cause is not visible from the error, when a test is flaky or fails only in CI or only in the full suite, when something got slower and nobody knows why, or when the user says "debug this", "find the root cause", "why is this failing", "stop guessing", "it works on my machine", and in Spanish "depura esto", "encuentra la causa", "por qué falla", "deja de adivinar", "en mi máquina funciona". Not for an error whose cause is readable in the message (just fix it), and not for a running system that feels wrong or has an alert firing: that is incident triage, a different job.
 argument-hint: "[failing command, test or symptom]"
 ---
 
@@ -19,8 +19,8 @@ failure only exists on a running system, say so and stop.
    is wrong, where, and show the output that proves it. The one exception is
    an error whose cause is written in the message (a typo, a missing import, a
    wrong path): fix it, say that it needed no investigation, and stop.
-2. **Reproduce first.** Nothing else starts until one command fails the same
-   way every time, or you know how often it fails.
+2. **Reproduce first.** Nothing else starts until one command fails on this
+   bug the same way every time, or you know how often it fails.
 3. **One hypothesis, one change.** Each test of a hypothesis changes one
    thing and gets a verdict before the next one starts.
 4. **Instrumentation is temporary.** Tag every log line or probe you add with
@@ -36,6 +36,11 @@ failure only exists on a running system, say so and stop.
 8. **Reproducing must be safe.** Do not reproduce with commands that delete
    data, write to a shared environment or call a paid or external service for
    real. Ask first, or build a local stand-in.
+9. **No secrets in what you show.** Commands, output and captured requests
+   can carry tokens, keys and auth headers. Read credentials from environment
+   variables, quote only the lines that carry the signal, and write
+   `<redacted>` in place of a secret. If the redacted output is not enough to
+   find the cause, say so and ask.
 
 ## Step 0: frame
 
@@ -53,11 +58,43 @@ Ask the user only for what the repo and the conversation cannot answer.
 
 ## Step 1: reproduce
 
-Get the shortest command that fails: one test, one script, one request. Run it
-twice. If it fails only sometimes, run it enough times to get a failure rate
-and go to "Intermittent failures" below. If you cannot reproduce it at all,
-do not guess: collect what differs between where it fails and here (versions,
-environment variables, data, order of execution) and report that.
+Get one command that fails because of this bug: one test, one script, one
+request. This step decides the rest: with a command that goes red on this bug,
+bisecting, hypotheses and the fix all have something to check against. Without
+it, everything after is reading code and guessing. Spend the effort here.
+
+When no failing test exists yet, read `references/repro.md`: it lists the ways
+to build the command, from a test at the right seam down to a script that
+walks the user through the clicks.
+
+The repro is ready when all four hold, and you have run it at least once and
+shown the command and its output:
+
+- **It checks the user's symptom.** It fails with the error or wrong result
+  the user reported, and would pass once that is fixed. "Runs without
+  crashing" is not a check, and a different failure nearby is a different bug.
+- **Same verdict every run**, or a known failure rate (see "Intermittent
+  failures").
+- **Seconds, not minutes.** Narrow the scope, cache the setup, skip unrelated
+  startup.
+- **You can run it unattended.** A person in the loop only through the script
+  in `references/repro.md`.
+
+If you catch yourself building a theory from the code before this command
+exists, stop and go back to building it. If you cannot build one at all, do
+not guess: list what you tried, collect what differs between where it fails
+and here (versions, environment variables, data, order of execution), and ask
+the user for access to the environment that fails, a captured artifact (a
+request, a log, a HAR file), or permission to add temporary logging there.
+
+### Shrink it
+
+Once the command fails, cut it down: remove inputs, callers, config, data and
+steps one at a time, and run it after each cut. Keep a cut when the command
+still fails the same way; put the piece back when it stops failing. Stop when
+removing any remaining piece makes the failure go away. What is left is a
+short list of suspects for step 2 and the body of the test in step 4. Skip
+this when the repro is already one small test.
 
 ## Step 2: locate
 
@@ -83,7 +120,14 @@ Use the cheapest of these that applies, in this order:
 
 ## Step 3: hypothesize
 
-Write before each test:
+When step 2 did not already show the cause, list three to five candidate
+causes before testing any, ranked by how well each explains the symptom, its
+timing and its scope. A single candidate anchors on the first plausible idea.
+Show the user the list in one message: they may know which one was just
+changed or already ruled out. Do not wait for an answer; start with the top
+one.
+
+Test them one at a time. Write before each test:
 
 ```
 H1: <cause> | would be false if: <observation> | test: <the one thing you will change or run>
@@ -94,20 +138,48 @@ output that decided it. A hypothesis that nothing could rule out is not one
 yet; make it narrower. When you do not understand something, say "I do not
 understand X" and read more instead of proposing a fix around it.
 
+Each probe answers one hypothesis. Prefer a debugger or REPL at the suspect
+line over logs when the project has one; otherwise log at the point that
+tells two hypotheses apart, never everywhere.
+
 ## Step 4: fix
 
 1. **Failing test first** when the project has tests: the smallest test that
    fails for this cause. No test framework: keep the repro command as the
-   check. Run it and see it fail.
+   check. Run it and see it fail. The test must go through the place where
+   the bug really happens. If the only place a test fits is too shallow to
+   reproduce it (one caller when the bug needs two, a unit that cannot build
+   the chain that triggers it), do not write a test that would pass for the
+   wrong reason: keep the repro command as the check and report the missing
+   test point under "Noticed, not changed".
 2. **One change** at the cause, not where the error surfaced. A guard at the
    crash site that hides a bad value produced upstream is a symptom fix.
 3. **Verify**: the new test passes, the original repro passes, and the
    surrounding test suite still passes. Show the commands and results.
 4. **Clean up**: remove every `RC-DEBUG` line and confirm with a search.
+   Delete throwaway harnesses and scripts built for the repro.
 5. If it did not work, undo the change and return to step 2 with what you
    learned. Count it toward rule 5.
+6. When the user asks for a commit, the message states the cause, not only
+   the change, so the next person debugging this area starts from it.
+
+## Slow, not broken
+
+When the symptom is "it got slower", logs are the wrong tool. Measure first:
+a timing harness, a profiler or a query plan that gives one number for the
+slow path, run several times so the spread is known. That number is the
+repro; "red" is a threshold you state. With a last good state, bisect on the
+number. Otherwise profile, form a hypothesis about where the time goes, and
+test it by changing one thing and measuring again. A fix counts when the
+number moves by more than the spread.
 
 ## Intermittent failures
+
+The first goal is a higher failure rate, not a clean repro: a bug that fails
+half the time can be debugged, one that fails once in a hundred cannot. Run
+the trigger in a loop, in parallel, under load, with a narrower timing window
+or an added delay at the suspect point, until it fails often enough to test a
+hypothesis against.
 
 - Passes alone, fails in the suite: something earlier leaves state behind.
   Run the failing test after each half of the tests before it until one test

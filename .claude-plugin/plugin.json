@@ -1,6 +1,6 @@
 {
   "name": "root-cause",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Debug a failure in code under development: reproduce it, locate where it breaks, test one falsifiable hypothesis at a time, then fix the cause with a failing test first. Stops after three failed fixes.",
   "author": {
     "name": "Milenko Tomic",

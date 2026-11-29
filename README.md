@@ -16,7 +16,9 @@ error goes away.
   that number.
 - **Fix the cause**, with a failing test first, one change, and no cleanups
   on the way.
-- **Three failed fixes, then stop** and talk about the design.
+- **Three failed fixes, then stop** and talk about the design. With the
+  [architecture-review](https://github.com/milenkotomic/architecture-review)
+  plugin installed, it offers a review of the area the fixes failed in.
 
 It is for code you can run and change locally. It is not for a running system
 that feels wrong or has an alert firing; that is incident triage (see
